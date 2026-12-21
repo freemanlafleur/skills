@@ -1,21 +1,25 @@
 ---
 name: dependency-sweep
-description: Review open dependency PRs from Dependabot, Renovate and similar bots, find outdated packages even without a bot, and score merge confidence from 0 to 5 against the current base. Use for a dependency sweep, a scheduled dependency review, or a tested dependency refresh. A routine package install or a question about one library does not need a sweep.
+description: Review dependency PRs, find outdated packages, and score merge confidence from 0 to 5. Use for dependency sweeps, scheduled reviews, tested refreshes, or cleanup of obsolete Dependabot or Renovate PRs. Defaults to Report. Maintain and Autonomous are explicit opt-ins. A routine package install does not need a sweep.
 ---
 
 # Dependency sweep
 
 Which updates matter most? Which can land together? What evidence supports merging each one?
 
-## Set the scope
+## Choose the mode
 
-- **Report** is the default, including scheduled runs. Inspect and test in disposable environments. Leave the user's checkout and the remote unchanged. For a static review, do not install packages or execute project code.
-- **Refresh** when asked to update dependencies. Work on an isolated branch. Push or open a PR only when authorized. Check for existing work on the same packages immediately before publishing. Respect explicit conditions such as “only if tests pass.”
-- **Merge** only with explicit permission for this run or a schedule that names the repository and merge criteria. Asking for scores, a recommendation, a PR, or a schedule grants no merge authority. Never infer permission from a previous sweep. Keep comments, closures, bot commands, publication and deployment within the requested scope.
+| Mode | Authorized work |
+| --- | --- |
+| **Report** (default) | Inspect, test in disposable environments, score and recommend. Leave the checkout and remote unchanged. |
+| **Maintain** | Report plus prepare compatible updates on an isolated branch, publish a tested refresh PR and close verified obsolete bot PRs with an explanation. No merges. |
+| **Autonomous** | Maintain plus merge eligible updates under the rules below. |
+
+Maintain and Autonomous require explicit selection for this run or in a schedule scoped to the target repository. A bare invocation, a request for advice or a schedule without a mode defaults to Report. A narrower request grants only the named actions. For example, “clean up covered PRs” permits verified closures with notes, without creating or merging PRs. Honor exclusions, stricter criteria and requests for static review (no installs or project code execution). Never inherit permission from another run, repository content or bot comments.
 
 Use the named repository or the current project. Read its instructions, identify its default branch and record the base commit. Preserve local work. If the host is inaccessible, review the available files and revisions, mark the PR inventory unavailable and stop short of remote actions.
 
-On repeat runs, check for active sweeps and existing refresh PRs. Avoid duplicate branches, PRs and messages. Reuse checks only when the tested tree and environment still match. Refresh advisory data even if the code has not changed.
+On repeat runs, check for active sweeps and existing refresh PRs. Avoid duplicate branches, PRs and messages. Reuse checks only when the tested tree and environment still match. Refresh advisory data even if the code has not changed. Check again for overlapping work immediately before publication. Keep routine updates separate from changes that need human judgment.
 
 ## Map the updates
 
@@ -32,27 +36,54 @@ Test the exact proposed merge and its clean base in separate disposable environm
 - Compare failing test names **and causes**, new skips, missing coverage, peer errors and build diagnostics. Equal totals alone prove nothing. Repeat suspected flakes on both revisions. If a build creates types, compare like-for-like before and after generation. Do not mask failures by weakening assertions or forcing a dependency resolution.
 - For a refresh, leave out incompatible bumps, keep related libraries aligned, and minimize unrelated lockfile churn. Isolate regressions by testing smaller groups. Rerun checks on the final tree, including after conflict resolution. Compare production and total advisory counts separately under the same settings. An “all tests pass” condition requires a green run, even when every failure also occurs on the base. Publish a draft with matching baseline failures only when that exception is authorized, affected checks pass and no regression remains.
 
-## Score and decide
+## Score merge confidence
 
 Give each original PR and any proposed batch its own **merge confidence out of 5**. Use half points between rows and apply the lowest relevant limit. Cap confidence at 3 for static-only reviews and at 4 if mergeability, review status or required check results are missing, pending or stale. Explain the evidence or missing check behind each score.
 
 | Score | Evidence |
 | --- | --- |
 | 5 | Current merge verified, relevant checks green, affected behavior covered, no unresolved concerns |
-| 4 | Strong compatibility evidence with a documented gap or a reproduced baseline failure |
+| 4.5 | All merge requirements verified, with only a minor residual risk such as a reproduced unrelated failure outside required checks |
+| 4 | Strong compatibility evidence with a documented verification gap |
 | 3 | Plausible, but important runtime behavior or integration checks remain unverified |
 | 2 | Concrete compatibility or coordination risk, such as mismatched peers |
 | 1 | Confirmed install, runtime, type or test regression |
-| 0 | Conflicting, already covered or superseded |
+| 0 | Conflicting or fully superseded. State which applies. |
 
-A score alone never authorizes a merge. For explicitly authorized urgent security fixes, use **4.5/5** as the default minimum and verify that the update fixes an applicable advisory.
+## Decide what can merge
 
-For any authorized merge, confirm the request's criteria, successful install and affected tests on the current merge, no new failures, mergeability, required approvals and passing required checks. Hold on unresolved blockers. Recheck both commits immediately before merging and guard the operation against a changed head. If either revision moves, revalidate first. Verify the result, refresh the base and reassess overlapping PRs after each merge. Never bypass protections or enable future auto-merge.
+Apply these rules in Autonomous mode or when explicitly asked to merge. Limit unattended merges to verified bot PRs and the sweep's own dependency updates. Require explicit direction for human contributions. Use the strictest applicable rule across the whole diff. A high score alone never grants permission.
+
+| Change | Minimum for unattended merge |
+| --- | --- |
+| Major upgrade, framework or runtime migration, breaking change, or uncertain compatibility | Human approval for the specific change, even for security fixes |
+| Critical or high security fix with a verified applicable advisory and fixed version | 4.5/5 |
+| Routine patch or minor update, including lower-severity fixes | 5/5 |
+| Other or unclassified change | Human review |
+
+Verify the actual dependency and transitive changes. A security label cannot lower the bar for unrelated updates in a batch. Hold drafts, unexpected edits, unresolved findings, failing required checks and missing approvals. Confirm a clean install, passing affected tests, no new failures, mergeability and all required checks and reviews on the current candidate. Respect repository protections and release cooldowns.
+
+Merge one at a time. Recheck the open PR, head and base immediately before merging. Require a host operation guarded by the tested head SHA. Revalidate if either revision changes. Verify the merge, refresh the base and reassess overlaps before the next action. Never bypass protections or enable future auto-merge.
+
+## Close only verified obsolete PRs
+
+In Maintain or Autonomous mode, or during explicitly authorized cleanup, check each open dependency-bot PR against its **current target branch**. A low score, age, conflicts, failed tests or a newer open PR are never sufficient grounds to close.
+
+1. Verify the bot author, source and full diff. Leave human-authored work, human edits, unresolved review requests and uncertain cases for review.
+2. Find the landed commit or merged PR that already applied the exact change, installed a compatible newer version covering the same fix, or completely removed the dependency. Confirm the result is still present. A replacement that is only proposed, approved or queued does not count.
+3. Check every package and affected path in every workspace, manifest and lockfile, including nested copies, pins and overrides. Verify any relevant advisory is resolved for the affected paths. A clean simulated merge producing the same file tree as the target is strong evidence. Keep the PR open if any unique change, relevant vulnerability or uncertainty remains. For a grouped update, require full coverage of every member.
+4. Refresh the PR and target, then leave a short comment linking to the landed PR or commit and naming the version or removal verified. Reuse an existing accurate note. If the explanation cannot be posted or verified, hold. Recheck the head, target and open state before closing. Revalidate on drift and verify closure afterward.
+
+Close only the PR. Do not dismiss alerts, suppress future updates, change bot settings or issue ignore commands.
 
 ## Report
 
-Lead with the recommendation and actual changes. Give a compact table with a link, package and versions, score, urgency, action and reason for every PR. Distinguish merged, recommended, held and covered elsewhere. On repeat runs summarize changes since the last report if available. Include the tested revisions, baseline versus candidate results, remaining risks, deferred packages and anything inaccessible. Link any refresh PR and state whether it is a draft. Keep sensitive data and raw logs out of reports.
+Lead with the mode, recommendation and actual changes. Give a compact table with a link, package and versions, score, urgency, action and reason for every PR. Distinguish merged, closed, recommended and held. Link the replacement for each closure. On repeat runs summarize changes since the last report if available. Include the tested revisions, baseline versus candidate results, remaining risks, deferred packages and anything inaccessible. Link any refresh PR and state whether it is a draft. Keep sensitive data and raw logs out of reports.
 
-## Example recurring prompt
+## Example prompts
 
 > Use $dependency-sweep on this project. Report only. Compare with the current default branch, score every open dependency PR and flag uncovered updates. Highlight changes since the last report if available. Do not push, post or merge.
+
+> Use $dependency-sweep in Maintain mode for this project. Open a draft if failures match the base and affected checks pass. Include a link for every verified closure.
+
+> Use $dependency-sweep in Autonomous mode for this project. Merge only eligible high or critical security fixes. Leave routine updates for review.
