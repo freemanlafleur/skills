@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crew"
+  short_description: "Coordinate T3 agents around capacity and verifiable outcomes"
+  default_prompt: "Use $crew to divide the work by independent outcomes and verify the combined result."
