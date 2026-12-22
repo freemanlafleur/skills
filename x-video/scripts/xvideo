@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Save videos from a public X post and transcribe speech locally."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+from shutil import which
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+CACHE = Path.home() / ".cache" / "x-video"
+WHISPER_MODEL = "ggml-large-v3-turbo-q5_0.bin"
+VAD_MODEL = "ggml-silero-v6.2.0.bin"
+POST = re.compile(
+    r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/"
+    r"(?:(?:i/web|[a-z0-9_]+)/status(?:es)?|statuses)/([0-9]{1,20})"
+    r"(/video/[1-9][0-9]?)?/?(?:[?#].*)?", re.I | re.ASCII,
+)
+
+
+def downloader():
+    if which("uvx"):
+        return ["uvx", "yt-dlp"]
+    if which("yt-dlp"):
+        return ["yt-dlp"]
+    raise RuntimeError("Install uv (for uvx) or yt-dlp and add it to PATH.")
+
+
+def check(video_only):
+    print("yt-dlp", run(*downloader(), "--version").strip())
+    required = ["ffmpeg"]
+    if not video_only:
+        required.extend(["ffprobe", "whisper-cli"])
+        pending = [name for name in (WHISPER_MODEL, VAD_MODEL) if not (CACHE / name).is_file()]
+        if pending:
+            required.append("curl")
+            print("Models to download on first transcription:", ", ".join(pending))
+        else:
+            print("Models cached in", CACHE)
+    missing = [tool for tool in required if not which(tool)]
+    if missing:
+        raise RuntimeError("Missing from PATH: " + ", ".join(missing))
+    print("Found", ", ".join(required))
+
+
+def post(value):
+    match = POST.fullmatch(value.strip())
+    if not match:
+        raise argparse.ArgumentTypeError("Expected an X or Twitter post URL ending in /status/ID or /status/ID/video/N")
+    post_id, clip = match.groups()
+    return post_id, f"https://x.com/i/status/{post_id}{(clip or '').lower()}"
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True, errors="replace")
+    if result.returncode:
+        details = "\n".join(result.stderr.strip().splitlines()[-5:])
+        raise RuntimeError(f"{args[0]} failed. {details}")
+    return result.stdout
+
+
+def model(repo, revision, name, digest):
+    path = CACHE / name
+    if not path.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        print(f"Fetching {name} for local speech recognition…", file=sys.stderr)
+        with TemporaryDirectory(dir=CACHE) as tmp:
+            part = Path(tmp) / name
+            run("curl", "-q", "-fsSL", "--retry", "2", "--max-time", "600", "-o", part,
+                f"https://huggingface.co/{repo}/resolve/{revision}/{name}")
+            check = hashlib.sha256()
+            with part.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    check.update(chunk)
+            if check.hexdigest() != digest:
+                raise RuntimeError(f"Checksum mismatch for {name}")
+            part.replace(path)
+    return path
+
+
+def download(url, folder):
+    # Keep the extractor scoped to native X videos even if the post links elsewhere.
+    cmd = [
+        *downloader(), "--ignore-config", "--no-plugin-dirs", "--use-extractors", "twitter",
+        "--no-playlist", "--no-overwrites", "--no-progress", "--restrict-filenames",
+        "--socket-timeout", "20", "--retries", "2", "--abort-on-unavailable-fragments",
+        "-f", "b[ext=mp4][protocol=https]/bv*+ba/b/bv", "--merge-output-format", "mp4",
+        "--remux-video", "mp4", "-P", folder, "-o", "%(uploader_id|x)s-%(id)s.%(ext)s",
+        "--print", "after_move:%(filepath)j",
+    ]
+    result = subprocess.run([*cmd, url], capture_output=True, text=True)
+    if result.returncode and not result.stdout and "GraphQL" in result.stderr:
+        result = subprocess.run([*cmd, "--extractor-args", "twitter:api=syndication", url],
+                                capture_output=True, text=True)
+    for line in result.stdout.splitlines():
+        yield Path(json.loads(line))
+    if result.returncode or not result.stdout:
+        reason = result.stderr.strip()
+        if "No video could be found" in reason or "Unsupported URL" in reason:
+            raise RuntimeError("No downloadable X video found in this post.")
+        raise RuntimeError(reason or "No downloadable X video found in this post.")
+
+
+def paragraphs(text):
+    """Join short subtitle lines and start paragraphs at sentence breaks."""
+    blocks, block = [], ""
+    for line in text.splitlines():
+        block = (block + " " + line.strip()).strip()
+        if len(block) >= 320 and block.endswith((".", "!", "?", "。", "！", "？")):
+            blocks.append(block)
+            block = ""
+    if block:
+        blocks.append(block)
+    return "\n\n".join(blocks) + "\n"
+
+
+def transcribe(video):
+    txt, srt = video.with_suffix(".txt"), video.with_suffix(".srt")
+    if txt.is_file() and srt.is_file():
+        print(txt, srt, sep="\n")
+        return
+    audio = run("ffprobe", "-v", "error", "-select_streams", "a:0",
+                "-show_entries", "stream=index", "-of", "csv=p=0", video)
+    if not audio.strip():
+        print("No audio track.", file=sys.stderr)
+        return
+    with TemporaryDirectory(dir=video.parent) as tmp:
+        wav = Path(tmp) / "audio.wav"
+        output = Path(tmp) / "transcript"
+        run("ffmpeg", "-nostdin", "-v", "error", "-i", video, "-map", "0:a:0",
+            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav)
+        whisper = model("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1",
+                        WHISPER_MODEL,
+                        "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2")
+        vad = model("ggml-org/whisper-vad", "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
+                    VAD_MODEL,
+                    "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
+        run("whisper-cli", "-m", whisper, "--vad", "-vm", vad, "-l", "auto",
+            "-f", wav, "-of", output, "-otxt", "-osrt", "-ml", "72", "-sow", "-sns")
+        raw = output.with_suffix(".txt")
+        text = raw.read_text(encoding="utf-8").strip()
+        if not text:
+            print("No speech detected.", file=sys.stderr)
+            return
+        raw.write_text(paragraphs(text), encoding="utf-8")
+        for dest in (txt, srt):
+            if not dest.exists():
+                output.with_suffix(dest.suffix).replace(dest)
+            print(dest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("url", nargs="?", type=post, help="public X or Twitter post link")
+    source.add_argument("--check", action="store_true", help="check tools without downloading a video")
+    parser.add_argument("-o", "--output", type=Path, default=Path.home() / "Downloads" / "X",
+                        help="parent folder for the post (default ~/Downloads/X)")
+    parser.add_argument("--video-only", action="store_true", help="skip speech recognition")
+    args = parser.parse_args()
+    if args.check:
+        check(args.video_only)
+        return 0
+    post_id, url = args.url
+    folder = args.output.expanduser().resolve() / post_id
+    failed = False
+    for video in download(url, folder):
+        print(video, flush=True)
+        if not args.video_only:
+            try:
+                transcribe(video)
+            except (OSError, RuntimeError) as exc:
+                print(f"Saved {video.name} but transcription failed. {exc}", file=sys.stderr)
+                failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.exit(f"xvideo: {exc}")

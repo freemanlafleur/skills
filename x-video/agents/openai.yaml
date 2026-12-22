@@ -1,0 +1,4 @@
+interface:
+  display_name: "X Video"
+  short_description: "Save X videos and transcribe speech locally"
+  default_prompt: "Use $x-video to download the videos from this X post and transcribe any speech."
