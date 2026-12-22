@@ -1,6 +1,6 @@
 ---
 name: delusional-prompting
-description: Find unusually high-leverage opportunities in the current or a named project, turn them into ambitious, verifiable coding prompts, and run the ones the user selects. Use for delusional prompting, a 10x opportunity hunt, a big swing on a specific problem, or a follow-up to a proposed experiment. Ordinary fixes and general code reviews don't need this skill.
+description: Find overlooked wins, ambitious improvements and new product capabilities in the current or a named project. Turn them into verifiable prompts and run the ones the user selects. Use for delusional prompting, a 10x opportunity hunt, a big swing on a specific problem, or a follow-up to a proposed experiment. Ordinary fixes and general code reviews don't need this skill.
 ---
 
 # Delusional prompting
@@ -23,7 +23,13 @@ Use the project, path, component or revision the user names. Otherwise use the c
 
 Start with the outcome the project exists to deliver. Trace a real action from input to observable finish. Inspect relevant entry points, tests, fixtures, scripts, recent fixes and available measurements. Sample the most revealing paths first. State what you actually covered.
 
-Look for a multiplier. What happens once per item, keystroke, retry, build or customer? What work could disappear entirely? Which failure has been fixed three different ways? Which product assumption makes a simple task hard? Follow a clue to a concrete call site, workflow or test before pitching it.
+For open-ended discovery, look through all three lenses. Each should change what you look for.
+
+1. **The obvious win** — What valuable fix is hiding in plain sight? Trace recurring friction, a repeated failure or a mismatch between promised and actual behavior. Find the smallest check that could prove you wrong.
+2. **The unreasonable win** — Which existing outcome could improve so much that a project assumption breaks? Look for work repeated per item, keystroke, retry or customer. Challenge a constraint, set a measurable stretch target and name what could make it impossible. Compare a local improvement with a different design.
+3. **The previously unimaginable win** — What could a person do here tomorrow that they cannot do here today? Combine concrete capabilities already in the project. Name the user, the workaround that disappears and the new action. Check whether it already ships or is planned. Show the smallest reversible prototype and the observation that would make you abandon it. Label unverified demand as a hypothesis.
+
+For example, a recipe app could fix incorrect serving counts, scale a week of recipes in one gesture, or combine pantry quantities with ingredient substitutions to answer “What can I cook tonight without shopping?” The third idea changes what the cook can do. Another speed target belongs in the second category.
 
 | Clue | Ambitious question | Check that keeps it honest |
 | --- | --- | --- |
@@ -33,17 +39,17 @@ Look for a multiplier. What happens once per item, keystroke, retry, build or cu
 | Slow CI, setup or redundant tests | Could a fresh clone reach its first useful result in half the time? | Critical path, cold cache and detection of known regressions |
 | Friction, lag or a generic interface | Could the user finish in one gesture or get feedback in one frame? | Same task and data, first visible response, confirmed state, accessibility and recovery |
 
-**Practice lucid delusion.** Consider a modest change and a genuinely different design. Ask what would make the big idea a bad trade. Prefer frequent pain, credible project evidence, a cheap decisive test and a reversible path. A dramatic percentage on a rare path may rank last. Drop generic cleanup and unsupported guesses. If evidence is thin, propose the smallest observation that would settle the question.
+**Practice lucid delusion.** Ask what would make each idea a bad trade. Prefer real user value, credible project evidence, a cheap decisive test and a reversible path. A dramatic percentage on a rare path may rank last.
 
 ## Present decisions the user can act on
 
 Use precise terms to make a test obvious. “Make saving bulletproof” becomes “verify idempotency by replaying one save twice.” For “make it feel instant,” measure input to first paint separately from durable confirmation. Keep the method open unless the user requires it.
 
-Lead with your pick and why. Usually offer **three distinct numbered options**, fewer when warranted. Include a bolder alternative when supported. Keep the numbers stable in follow-ups. Include these details in each option.
+Lead with your pick and why. For broad discovery, present one distinct opportunity per category using the names and numbers above. The numbers stay fixed even if you recommend #3 first. If a category lacks evidence, say what to inspect next instead of padding the list. Honor a narrower request. Include these details in each option.
 
 1. **Outcome** — Name the user benefit and stretch target. Separate the observed fact or measured baseline from your inference. Say “baseline unknown” when appropriate. Label invented workloads as synthetic.
 2. **Evidence and trade-off** — Cite a project-relative file and symbol, test, trace or other checkable artifact. Name what could erase the win and the cheapest way to find out.
-3. **Run prompt** — Write a short, self-contained instruction another agent can execute in a fresh context. Fill in the project, path, workload, target, first measurement, protected behavior, second case, scope, stopping condition and evidence to return. Use real commands only when verified to exist. No empty placeholders or references to “the above.”
+3. **Run prompt** — Write a short, self-contained instruction another agent can execute in a fresh context. Fill in the project, path, workload, target, first measurement, protected behavior, second case, scope, stopping condition and evidence to return. For a new capability, compare the prototype against the current workaround and stop before rollout. Use real commands only when verified to exist. No empty placeholders or references to “the above.”
 
 End discovery with a choice like “Run #2, measure #1 first, or give me a wilder option.” A request for prompts alone is complete at this point.
 
