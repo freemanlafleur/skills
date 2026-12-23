@@ -71,10 +71,17 @@ Give each idea two layers that travel together. Put the human-readable challenge
 
 **Prompt** — One or two memorable sentences in the user's voice. Say what should become possible. Keep file lists, budgets, validation steps and proposed implementation details in the brief. A direct challenge like “Can we make this 10× faster?” expresses a proposed goal.
 
-**Execution brief** — One compact, self-contained paragraph another agent can run. Aim for 80–120 words. Name the project and relevant path or symbol, concrete evidence, strongest doubt and first baseline check. Include the proposed workload and target, protected behavior, a second case, scope, budget and evidence to return. Use verified commands only. For #3 compare the smallest reversible prototype with today's workaround and stop before rollout.
+**Execution brief** — One self-contained paragraph of at most 120 words. Give another agent the project, strongest source clue, main doubt, baseline check, workload, target, protected behavior, second case, scope, budget and evidence to return. Cut file lists and implementation recipes first. Use verified commands only. For #3 compare the smallest reversible prototype with today's workaround and stop before rollout.
 
 - **Keep numbers honest.** Clearly distinguish measured, inferred and proposed quantities in prompts, briefs and results. Group related numbers under one label. Measured needs a source, units and conditions. Inferred needs assumptions and a checkable calculation. Mark invented workloads as synthetic. Distinguish configured limits and fixture expectations from observed performance. Say “baseline unknown” when appropriate.
-- **Include a rejection rule inside each brief.** State what would disprove the idea or make the result unacceptable and what to do then. A budget or green test suite alone is insufficient. For the atlas, reject instant export if it makes drawing stutter or omits even one changed page. Keep the baseline and return the failing example.
+- **Include a rejection rule inside each brief.** State what would disprove the idea or make the result unacceptable and what to do then. A budget or green test suite alone is insufficient.
+- **Read the pair back together.** Does the experiment measure the exact promise? Keep the same metric, target and conditions in both layers. Count elapsed time for a speed claim, even when you also count steps. Trace optional paths before claiming a required count. Missing evidence means unknown, never zero.
+
+Example for a fictional project
+
+> **Prompt** — I bet we can export a print-ready atlas 10× faster on this laptop. Keep every label intact.
+>
+> **Execution brief** — In Atlas, `renderBook` redraws every page. Encoding may dominate. Time export from click to usable PDF on the same laptop before editing. Proposed target and workload are 10× faster on a synthetic 500-page atlas after a single edit. Repeat after a global font change. Include preparation costs. Limit work to export and tests for three attempts. Reject any changed label or drawing slowdown. Keep the original and return the failing page if rejected. Report timings, visual diffs and the smallest verified change.
 
 End discovery with a choice such as “Run #2, measure #1 first, or go absurd on #3.” Stop for the user's pick unless execution is already authorized.
 
