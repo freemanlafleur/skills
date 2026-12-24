@@ -1,0 +1,4 @@
+interface:
+  display_name: "YouTube Video"
+  short_description: "Save YouTube videos and transcribe speech locally"
+  default_prompt: "Use $yt-video to download this YouTube video and transcribe any speech."

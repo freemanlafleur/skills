@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Save one public YouTube video or Short and transcribe speech locally."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+from shutil import which
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+
+# Reuse x-video's verified model files even when the two skills are installed separately.
+CACHE = Path.home() / ".cache" / "x-video"
+WHISPER_MODEL = "ggml-large-v3-turbo-q5_0.bin"
+VAD_MODEL = "ggml-silero-v6.2.0.bin"
+
+
+def downloader():
+    if which("uvx"):
+        # The default extras include yt-dlp's JavaScript components for YouTube.
+        return ["uvx", "--from", "yt-dlp[default]", "yt-dlp"]
+    if which("yt-dlp"):
+        return ["yt-dlp"]
+    raise RuntimeError("Install uv (for uvx) or yt-dlp and add it to PATH.")
+
+
+def check(video_only):
+    print("yt-dlp", run(*downloader(), "--version").strip())
+    required = ["ffmpeg"]
+    for runtime, minimum in (("deno", (2, 3)), ("node", (22, 0))):
+        if not which(runtime):
+            continue
+        version = re.search(r"(\d+)\.(\d+)", run(runtime, "--version"))
+        if version and tuple(map(int, version.groups())) >= minimum:
+            print("JavaScript runtime", runtime, version.group())
+            break
+    else:
+        raise RuntimeError("Install Deno 2.3+ or Node.js 22+ for YouTube.")
+    if not video_only:
+        required.extend(["ffprobe", "whisper-cli"])
+        pending = [name for name in (WHISPER_MODEL, VAD_MODEL) if not (CACHE / name).is_file()]
+        if pending:
+            required.append("curl")
+            print("Models to download on first transcription:", ", ".join(pending))
+        else:
+            print("Models cached in", CACHE)
+    missing = [tool for tool in required if not which(tool)]
+    if missing:
+        raise RuntimeError("Missing from PATH: " + ", ".join(missing))
+    print("Found", ", ".join(required))
+
+
+def video_id(value):
+    """Extract one ID and discard playlists, start times and tracking parameters."""
+    url = urlsplit(value.strip())
+    host = url.netloc.lower()
+    path = url.path.strip("/")
+    candidate = ""
+    if host in ("youtu.be", "www.youtu.be"):
+        candidate = path
+    elif host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+                  "www.youtube-nocookie.com", "youtube-nocookie.com"):
+        if path == "watch":
+            ids = parse_qs(url.query, keep_blank_values=True).get("v", [])
+            if len(ids) == 1:
+                candidate = ids[0]
+        elif path.startswith(("shorts/", "embed/", "live/", "v/")):
+            candidate = path.split("/", 1)[1]
+    if url.scheme not in ("https", "http") or not re.fullmatch(r"[a-zA-Z0-9_-]{11}", candidate):
+        raise argparse.ArgumentTypeError("Expected a link to one YouTube video or Short.")
+    return candidate
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True, errors="replace")
+    if result.returncode:
+        details = "\n".join(result.stderr.strip().splitlines()[-5:])
+        raise RuntimeError(f"{args[0]} failed. {details}")
+    return result.stdout
+
+
+def model(repo, revision, name, digest):
+    path = CACHE / name
+    if not path.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        print(f"Fetching {name} for local speech recognition…", file=sys.stderr)
+        with TemporaryDirectory(dir=CACHE) as tmp:
+            part = Path(tmp) / name
+            run("curl", "-q", "-fsSL", "--retry", "2", "--max-time", "600", "-o", part,
+                f"https://huggingface.co/{repo}/resolve/{revision}/{name}")
+            check = hashlib.sha256()
+            with part.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    check.update(chunk)
+            if check.hexdigest() != digest:
+                raise RuntimeError(f"Checksum mismatch for {name}")
+            part.replace(path)
+    return path
+
+
+def download(key, folder, audio_only):
+    # Prefer H.264 and AAC for broad MP4 playback support, including QuickTime.
+    formats = ("ba[ext=m4a]/ba" if audio_only else
+               "bv[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv+ba/b/bv")
+    cmd = [
+        *downloader(), "--ignore-config", "--no-plugin-dirs", "--use-extractors", "youtube",
+        "--js-runtimes", "node", "--no-playlist", "--match-filters", "!is_live & live_status!=is_upcoming",
+        "--no-overwrites", "--no-progress", "--windows-filenames",
+        "--socket-timeout", "20", "--retries", "2", "--abort-on-unavailable-fragments",
+        "-f", formats, "-P", folder, "-o", "%(title).120B - %(id)s.%(ext)s",
+        "--print", "after_move:%(filepath)j",
+    ]
+    if not audio_only:
+        cmd.extend(["--merge-output-format", "mp4", "--remux-video", "mp4"])
+    result = run(*cmd, f"https://www.youtube.com/watch?v={key}").strip()
+    if not result:
+        raise RuntimeError("No recording available. Active and upcoming streams are skipped.")
+    media = Path(json.loads(result))
+    if not media.is_file() or (not audio_only and media.suffix != ".mp4"):
+        raise RuntimeError(f"Expected a completed download, received {media}")
+    return media
+
+
+def paragraphs(text):
+    """Join short subtitle lines and start paragraphs at sentence breaks."""
+    blocks, block = [], ""
+    for line in text.splitlines():
+        block = (block + " " + line.strip()).strip()
+        if len(block) >= 320 and block.endswith((".", "!", "?", "。", "！", "？")):
+            blocks.append(block)
+            block = ""
+    if block:
+        blocks.append(block)
+    return "\n\n".join(blocks) + "\n"
+
+
+def transcribe(video, folder):
+    txt, srt = (folder / (video.stem + ext) for ext in (".txt", ".srt"))
+    if txt.is_file() and srt.is_file():
+        print(txt, srt, sep="\n")
+        return
+    audio = run("ffprobe", "-v", "error", "-select_streams", "a:0",
+                "-show_entries", "stream=index", "-of", "csv=p=0", video)
+    if not audio.strip():
+        print("No audio track.", file=sys.stderr)
+        return
+    if not which("whisper-cli"):
+        raise RuntimeError("Install whisper.cpp with whisper-cli or use --video-only.")
+    with TemporaryDirectory(dir=folder) as tmp:
+        wav = Path(tmp) / "audio.wav"
+        output = Path(tmp) / "transcript"
+        run("ffmpeg", "-nostdin", "-v", "error", "-i", video, "-map", "0:a:0",
+            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav)
+        whisper = model("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1",
+                        WHISPER_MODEL,
+                        "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2")
+        vad = model("ggml-org/whisper-vad", "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
+                    VAD_MODEL,
+                    "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
+        run("whisper-cli", "-m", whisper, "--vad", "-vm", vad, "-l", "auto",
+            "-f", wav, "-of", output, "-otxt", "-osrt", "-ml", "72", "-sow", "-sns")
+        raw = output.with_suffix(".txt")
+        text = raw.read_text(encoding="utf-8").strip()
+        if not text:
+            print("No speech detected.", file=sys.stderr)
+            return
+        raw.write_text(paragraphs(text), encoding="utf-8")
+        for dest in (txt, srt):
+            if not dest.exists():
+                output.with_suffix(dest.suffix).replace(dest)
+            print(dest)
+
+
+def save(args):
+    key = args.url
+    folder = args.output.expanduser().resolve() / key
+    folder.mkdir(parents=True, exist_ok=True)
+    # Titles can change. Reuse completed files by ID, including in offline runs.
+    video = next((p for p in folder.glob(f"* - {key}.mp4") if p.is_file()), None)
+    if args.transcript_only and not video:
+        for txt in folder.glob(f"* - {key}.txt"):
+            if txt.with_suffix(".srt").is_file():
+                print(txt, txt.with_suffix(".srt"), sep="\n")
+                return
+        with TemporaryDirectory(dir=folder) as tmp:
+            audio = download(key, Path(tmp), audio_only=True)
+            transcribe(audio, folder)
+        return
+    if not video:
+        video = download(key, folder, audio_only=False)
+    if not args.transcript_only:
+        print(video, flush=True)
+    if not args.video_only:
+        transcribe(video, folder)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("url", nargs="?", type=video_id, help="YouTube video or Short URL")
+    source.add_argument("--check", action="store_true", help="check tools without downloading a video")
+    parser.add_argument("-o", "--output", type=Path, default=Path.home() / "Downloads" / "YouTube",
+                        help="parent folder for the video (default ~/Downloads/YouTube)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--video-only", action="store_true", help="skip speech recognition")
+    mode.add_argument("--transcript-only", action="store_true", help="save just TXT and SRT, using temporary audio")
+    args = parser.parse_args()
+    if args.check:
+        check(args.video_only)
+    else:
+        save(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.exit(f"ytvideo: {exc}")
